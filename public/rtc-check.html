@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>MafiaChess WebRTC Check</title>
+    <style>
+        body { font: 1rem/1.5 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+        button { padding: .6rem 1rem; font: inherit; }
+        pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    </style>
+    <script src="/config.js"></script>
+</head>
+<body>
+    <h1>WebRTC Check</h1>
+    <p>This page tests data exchange within this browser. To check whether a connection between players used TURN, look for a relay candidate in the game's <code>ICE route</code> log entry.</p>
+    <button id="run">Run check</button>
+    <button id="copy" disabled>Copy result</button>
+    <pre id="result" aria-live="polite"></pre>
+    <script>
+        const run = document.getElementById('run');
+        const copy = document.getElementById('copy');
+        const result = document.getElementById('result');
+
+        async function check(label, iceServers) {
+            const peers = [];
+            const candidates = {};
+            const iceErrors = new Set();
+            const pending = [[], []];
+            let timer, channel, step = 'RTCPeerConnection';
+            let outcome = 'OK';
+            try {
+                peers.push(new RTCPeerConnection({iceServers}));
+                peers.push(new RTCPeerConnection({iceServers}));
+                peers.forEach((peer, i) => {
+                    peer.onicecandidateerror = event => iceErrors.add(event.errorCode);
+                    peer.onicecandidate = event => {
+                        const candidate = event.candidate;
+                        if (!candidate) return;
+                        const type = candidate.type || (/\btyp (\w+)/.exec(candidate.candidate) || [])[1] || 'unknown';
+                        candidates[type] = (candidates[type] || 0) + 1;
+                        const other = peers[1 - i];
+                        if (other.remoteDescription) other.addIceCandidate(candidate).catch(error => iceErrors.add(error.name));
+                        else pending[1 - i].push(candidate);
+                    };
+                });
+                const [left, right] = peers;
+                step = 'createDataChannel';
+                channel = left.createDataChannel('check');
+                const received = new Promise(resolve => {
+                    channel.onopen = () => channel.send('ping');
+                    channel.onmessage = event => { if (event.data === 'pong') resolve(); };
+                    right.ondatachannel = event => {
+                        const remote = event.channel;
+                        remote.onmessage = () => remote.send('pong');
+                    };
+                });
+                const negotiate = async () => {
+                    step = 'offer';
+                    await left.setLocalDescription(await left.createOffer());
+                    await right.setRemoteDescription(left.localDescription);
+                    step = 'answer';
+                    await right.setLocalDescription(await right.createAnswer());
+                    await left.setRemoteDescription(right.localDescription);
+                    step = 'ICE / DataChannel';
+                    for (let i = 0; i < peers.length; i++) {
+                        for (const candidate of pending[i]) {
+                            await peers[i].addIceCandidate(candidate).catch(error => iceErrors.add(error.name));
+                        }
+                    }
+                    await received;
+                };
+                await Promise.race([negotiate(), new Promise((_, reject) => {
+                    timer = setTimeout(() => reject(new Error('timeout')), 10000);
+                })]);
+            } catch (error) {
+                outcome = step + ' · ' + (error.message === 'timeout' ? 'timeout' : error.name);
+            } finally {
+                clearTimeout(timer);
+                const summary = [
+                    label + ' · ' + outcome,
+                    'ICE: ' + peers.map(peer => peer.iceConnectionState + '/' + peer.iceGatheringState).join(', '),
+                    'Candidates: ' + (Object.keys(candidates).map(type => type + '=' + candidates[type]).join(', ') || '0'),
+                    'DataChannel: ' + (channel ? channel.readyState : '—'),
+                    'ICE errors: ' + ([...iceErrors].join(', ') || '—')
+                ].join('\n');
+                peers.forEach(peer => peer.close());
+                result.textContent += '\n' + summary + '\n';
+            }
+        }
+
+        run.onclick = async () => {
+            run.disabled = true;
+            copy.disabled = true;
+            const system = (/\b(?:CPU iPhone OS|CPU OS|Android) ([\d_.]+)/.exec(navigator.userAgent) || [])[1];
+            result.textContent = 'OS version from user agent: ' + (system || 'unavailable') +
+                '\nSecure context: ' + window.isSecureContext + '\nRTCPeerConnection: ' + typeof window.RTCPeerConnection + '\n';
+            const config = window.mafiaChessConfig;
+            await check('Without STUN or TURN', []);
+            if (config) await check('With the public STUN configuration', config.iceServers || []);
+            else result.textContent += '\nCould not load the game configuration.\n';
+            result.textContent += '\nCheck complete.';
+            run.disabled = false;
+            copy.disabled = false;
+        };
+
+        copy.onclick = () => {
+            const selectResult = () => {
+                const range = document.createRange();
+                range.selectNodeContents(result);
+                window.getSelection().removeAllRanges();
+                window.getSelection().addRange(range);
+            };
+            if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') return selectResult();
+            navigator.clipboard.writeText(result.textContent).then(
+                () => { copy.textContent = 'Copied'; },
+                selectResult
+            );
+        };
+    </script>
+</body>
+</html>

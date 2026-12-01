@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="soft">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-visual">
+    <title>MafiaChess</title>
+    <link rel="stylesheet" href="styles.css?v=avatar-alignment-1">
+    <link rel="stylesheet" href="themes.css">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600;700&family=Instrument+Sans:wght@400;600;700&family=Nunito:wght@400;600;700;800&family=Space+Mono:wght@400;700&family=Workbench&display=optional">
+    <script src="locale.js?v=avatar-catalog-4"></script>
+    <script src="avatars.js?v=avatar-alignment-1"></script>
+    <script src="bug-reports.js?v=rtc-report-9"></script>
+    <script src="telegram-mini-app.js?v=rtc-trace-7"></script>
+    <script type="module">
+        import * as secp from '/vendor/secp256k1/index.js';
+        import { sha256 } from '/vendor/hashes/sha2.js';
+        const { bytesToHex, hexToBytes } = secp.etc;
+        window.secp = secp;
+        window.bytesToHex = bytesToHex;
+        window.hexToBytes = hexToBytes;
+        window.sha256 = sha256;
+    </script>
+    <script src="/config.js"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="crypto.js"></script>
+    <script src="ui.js?v=avatar-alignment-1"></script>
+    <script src="p2p.js?v=rtc-report-9"></script>
+    <script src="consensus.js?v=rtc-ready-8"></script>
+    <script src="game-rules.js"></script>
+    <script src="main.js?v=rtc-report-9"></script>
+    <script src="signaling.js?v=rtc-report-9"></script>
+</head>
+
+<body>
+
+    <div id="loginScreen" class="login-screen">
+        <div class="login-container">
+            <h1 class="login-title" aria-label="MafiaChess"><span>🎭 MafiaChess</span></h1>
+            
+            <div id="loginChoice">
+                <button class="login-btn" data-browser-only onclick="ui_functional.openModal(main_crypto.stored_key ? 'enterLoginPasswordModal' : 'enterSavePasswordModal')" data-i18n="Continue">Continue</button>
+                <button class="login-btn" data-browser-only onclick="ui_functional.showScreen('existingPlayer')" data-i18n="Import private key">Import private key</button>
+                <button class="login-btn" id="telegram_continue" data-telegram-only onclick="telegramMiniApp.signIn(true)" data-i18n="Sign in with Telegram">Sign in with Telegram</button>
+                <button class="login-btn" id="use_device_player" data-telegram-only hidden onclick="ui_functional.openModal('devicePlayerModal')" data-i18n="Import player from this device">Import player from this device</button>
+                <p id="telegram_login_status" role="status"></p>
+            </div>
+
+            <div id="existingPlayerForm" style="display: none;">
+                <h3 data-i18n="Import private key">Import private key</h3>
+                <textarea id="privateKeyInput" aria-label="Private key" data-i18n-label="Private key" placeholder="Paste your private key" data-i18n-placeholder="Paste your private key"></textarea>
+                <button class="login-btn" onclick="ui_functional.showScreen('modal', 'enterExistPasswordModal')" data-i18n="enter">enter</button>
+                <button type="button" id="generate_browser_player" class="login-btn" data-browser-only onclick="ui_functional.openModal('createBrowserPlayerModal')" data-i18n="Create a new player">Create a new player</button>
+                <button class="login-btn" onclick="ui_functional.showScreen('login')" data-i18n="back">back</button>
+            </div>
+            <div class="menu-preferences">
+                <label for="login_language" data-i18n="Interface language">Interface language</label>
+                <select id="login_language" data-language-select>
+                    <option value="en" lang="en">English</option>
+                    <option value="ru" lang="ru">Русский</option>
+                </select>
+            </div>
+        </div>
+    </div>
+
+    <div id="mainMenu" class="main-menu" style="display: none;">
+        <div class="menu-container">
+            <h1 class="menu-title" aria-label="MafiaChess"><span>MafiaChess</span></h1>
+            <div class="menu-buttons">
+                <button class="menu-btn primary" id="resume_match" hidden onclick="ui_functional.openModal('connectGameModal')" data-i18n="Resume match">Resume match</button>
+                <button class="menu-btn" onclick="ui_functional.showScreen('roomLobby', 'createRoom');" data-i18n="Create room">Create room</button>
+                <button class="menu-btn" onclick="ui_functional.showScreen('modal', 'findRoomModal');" data-i18n="Find room">Find room</button>
+                <button class="menu-btn" onclick="ui_functional.showScreen('modal', 'roomsListModal');" data-i18n="Browse rooms">Browse rooms</button>
+            </div>
+            <div class="player-info">
+                <label for="playerIdInput" data-i18n="Player ID">Player ID</label>
+                <div id="playerId" class="identifier-value">
+                    <input type="text" id="playerIdInput" readonly>
+                    <button type="button" id="copy_player_id" class="menu-btn copy-identifier"
+                        aria-label="Copy player ID" data-i18n-label="Copy player ID"></button>
+                </div>
+                <button type="button" class="profile-key-button" aria-haspopup="dialog" aria-controls="profile_key_dialog"
+                    onclick="ui_functional.openModal('profileKeyModal')" data-i18n="Show private key">Show private key</button>
+            </div>
+            <div class="player-info profile-fields">
+                <div class="avatar-wrapper">
+                    <label for="avatarDisplay" data-i18n="Avatar">Avatar</label>
+                    <button type="button" id="avatarDisplay" class="avatar-box" data-avatar="knight" aria-haspopup="dialog"
+                        aria-controls="avatar_picker" aria-label="Choose avatar" data-i18n-label="Choose avatar"></button>
+                </div>
+                <div class="name-wrapper">
+                    <label for="nameInput" data-i18n="Name">Name</label>
+                    <input type="text" id="nameInput" class="name-input" value="player" maxlength="32">
+                </div>
+            </div>
+            <div class="menu-settings">
+                <div class="appearance-controls">
+                    <button type="button" id="theme_button" class="menu-btn" aria-haspopup="dialog" aria-controls="theme_picker">
+                        <span data-i18n="Theme">Theme</span><strong>soft</strong>
+                    </button>
+                    <button type="button" id="sound_button" class="menu-btn" aria-label="Button sounds" data-i18n-label="Button sounds" aria-pressed="true">
+                        <span data-i18n="Button sounds">Button sounds</span><strong>On</strong>
+                    </button>
+                </div>
+                <div class="menu-utility-controls">
+                    <div class="menu-language">
+                        <label for="menu_language" data-i18n="Interface language">Interface language</label>
+                        <select id="menu_language" data-language-select>
+                            <option value="en" lang="en">English</option>
+                            <option value="ru" lang="ru">Русский</option>
+                        </select>
+                    </div>
+                    <button type="button" class="menu-btn rules-button" aria-haspopup="dialog" aria-controls="game_rules"
+                        data-i18n="Game rules" onclick="ui_functional.openModal('game_rules')">Game rules</button>
+                </div>
+            </div>
+            <div class="menu-footer-actions">
+                <button type="button" class="menu-btn" data-telegram-only data-i18n="Back to bot" onclick="telegramMiniApp.close()">Back to bot</button>
+                <a class="menu-btn" id="vpn_service" target="_blank" rel="noopener noreferrer" hidden data-i18n="VPN service">VPN service</a>
+            </div>
+        </div>
+    </div>
+
+    <dialog id="keyDialog" class="modal-content theme-picker" aria-labelledby="keyPrompt" onclose="if (!this.open) this.querySelector('input').value = ''">
+        <form>
+            <label id="backup_picker" hidden><span data-i18n="Choose a player ID">Choose a player ID</span>
+                <select id="backup_player"></select>
+            </label>
+            <label id="keyPrompt" for="keyPassword"></label>
+            <input type="password" id="keyPassword" required autofocus>
+            <label id="replace_browser_player" hidden>
+                <input type="checkbox" id="confirm_browser_player">
+                <span data-i18n="Replace the player saved in this browser. Keep its private key if you want to restore it later.">Replace the player saved in this browser. Keep its private key if you want to restore it later.</span>
+            </label>
+            <span id="key_status" role="status"></span>
+            <div class="appearance-controls">
+                <button type="button" class="menu-btn" onclick="this.closest('dialog').close()" data-i18n="Close">Close</button>
+                <button type="submit" class="menu-btn primary" data-i18n="Continue">Continue</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="profile_key_dialog" class="modal-content theme-picker" aria-labelledby="profile_key_title"
+            onclose="if (!this.open) this.querySelector('textarea').value = ''">
+        <h2 id="profile_key_title" data-i18n="Private key">Private key</h2>
+        <p id="profile_key_hint" data-i18n="Anyone with this key can access your player. Keep it private.">Anyone with this key can access your player. Keep it private.</p>
+        <textarea id="profile_private_key" rows="3" readonly spellcheck="false" aria-labelledby="profile_key_title"
+            aria-describedby="profile_key_hint"></textarea>
+        <form method="dialog">
+            <button type="button" class="menu-btn" id="copy_profile_key" data-i18n="Copy">Copy</button>
+            <button class="menu-btn" data-i18n="Close" autofocus>Close</button>
+        </form>
+    </dialog>
+
+    <dialog id="game_rules" class="modal-content theme-picker rules-dialog" aria-labelledby="game_rules_title">
+        <h2 id="game_rules_title" data-i18n="Game rules">Game rules</h2>
+        <p data-i18n="Play with 4–14 players on an 8×8 board. Each player is secretly assigned the role of Civilian, Mafia member or Doctor.">
+            Play with 4–14 players on an 8×8 board. Each player is secretly assigned the role of Civilian, Mafia member or Doctor.
+        </p>
+        <p data-i18n="Two Mafia require at least five players.">Two Mafia require at least five players.</p>
+        <ol>
+            <li>
+                <strong data-i18n="Movement">Movement</strong>
+                <p data-i18n="Move to a highlighted square or stay. Players still in the danger zone after movement are eliminated.">
+                    Move to a highlighted square or stay. Players still in the danger zone after movement are eliminated.
+                </p>
+            </li>
+            <li>
+                <strong data-i18n="Actions">Actions</strong>
+                <p data-i18n="Mafia can attack ⚔️, Doctors can protect 🛡️, and any player can vote to arrest 🚩 if arrests are enabled. Each player can choose one action within range or pass.">
+                    Mafia can attack ⚔️, Doctors can protect 🛡️, and any player can vote to arrest 🚩 if arrests are enabled. Each player can choose one action within range or pass.
+                </p>
+                <p data-i18n="Only the first unprotected target can be eliminated by Mafia, in order from row 1 to 8 and column A to H within each row. Every surviving target that reaches the arrest threshold skips their next move.">
+                    Only the first unprotected target can be eliminated by Mafia, in order from row 1 to 8 and column A to H within each row. Every surviving target that reaches the arrest threshold skips their next move.
+                </p>
+            </li>
+            <li>
+                <strong data-i18n="Voting">Voting</strong>
+                <p data-i18n="Discuss, then vote for one player or abstain. The player with the most votes is eliminated. A tie or no votes means no one is eliminated.">
+                    Discuss, then vote for one player or abstain. The player with the most votes is eliminated. A tie or no votes means no one is eliminated.
+                </p>
+            </li>
+        </ol>
+        <p data-i18n="Civilians win if no Mafia remain, or if the round limit is reached before Mafia win. Mafia win when they make up at least half of the surviving players.">
+            Civilians win if no Mafia remain, or if the round limit is reached before Mafia win. Mafia win when they make up at least half of the surviving players.
+        </p>
+        <form method="dialog"><button class="menu-btn" data-i18n="Close">Close</button></form>
+    </dialog>
+
+    <dialog id="theme_picker" class="modal-content theme-picker" aria-labelledby="theme_picker_title">
+        <h2 id="theme_picker_title" data-i18n="Theme">Theme</h2>
+        <div class="theme-options">
+            <button type="button" class="menu-btn" data-theme-choice="frutiger" data-previous-theme="frutiger-aero" data-click-sound="frutiger.mp3">frutiger</button>
+            <button type="button" class="menu-btn" data-theme-choice="soft" data-previous-theme="soft-club" data-click-sound="soft.mp3">soft</button>
+            <button type="button" class="menu-btn" data-theme-choice="terminal" data-click-sound="terminal.mp3">terminal</button>
+            <button type="button" class="menu-btn" data-theme-choice="retro" data-previous-theme="retrowave-pixel" data-click-sound="retro.mp3">retro</button>
+        </div>
+        <form method="dialog"><button class="menu-btn" data-i18n="Close">Close</button></form>
+    </dialog>
+
+    <dialog id="avatar_picker" class="modal-content theme-picker" aria-labelledby="avatar_picker_title">
+        <h2 id="avatar_picker_title" data-i18n="Choose avatar">Choose avatar</h2>
+        <div class="character-options"></div>
+        <div id="avatar_shop_terms" hidden>
+            <details>
+                <summary data-i18n="Avatar purchase terms">Avatar purchase terms</summary>
+                <p data-i18n="One-time purchase for this Telegram account. For payment help, use /paysupport in the bot.">One-time purchase for this Telegram account. For payment help, use /paysupport in the bot.</p>
+            </details>
+            <label><input id="avatar_accept_terms" type="checkbox"> <span data-i18n="I accept the purchase terms">I accept the purchase terms</span></label>
+        </div>
+        <p id="avatar_purchase_status" role="status" hidden></p>
+        <form method="dialog"><button class="menu-btn" data-i18n="Close">Close</button></form>
+    </dialog>
+
+    <dialog id="invite_player" class="modal-content theme-picker room-invite-dialog" aria-labelledby="invite_player_title">
+        <h2 id="invite_player_title" data-i18n="Invite by player ID">Invite by player ID</h2>
+        <form>
+            <label for="invite_player_id" data-i18n="Player ID">Player ID</label>
+            <input id="invite_player_id" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+            <p id="invite_send_status" role="status"></p>
+            <div class="appearance-controls">
+                <button type="button" class="menu-btn" onclick="this.closest('dialog').close()" data-i18n="Close">Close</button>
+                <button type="submit" class="menu-btn primary" data-i18n="Send invitation">Send invitation</button>
+            </div>
+        </form>
+        <button type="button" class="menu-btn" id="share_room_link" data-i18n="Share link">Share link</button>
+    </dialog>
+
+    <dialog id="room_invitation" class="modal-content theme-picker room-invite-dialog" aria-labelledby="room_invitation_title">
+        <h2 id="room_invitation_title" data-i18n="Room invitation">Room invitation</h2>
+        <dl class="invite-room-details">
+            <dt data-i18n="Host">Host</dt><dd id="invite_room_host"></dd>
+            <dt data-i18n="Players">Players</dt><dd id="invite_room_players"></dd>
+            <dt data-i18n="Room ID">Room ID</dt><dd id="invite_room_id"></dd>
+            <dt data-i18n="Language">Language</dt><dd id="invite_room_language"></dd>
+            <dt data-i18n="Information">Information</dt><dd id="invite_room_information" class="room-description"></dd>
+        </dl>
+        <p id="invite_room_access" hidden data-i18n="Your invitation includes access to this private room.">Your invitation includes access to this private room.</p>
+        <p id="invite_join_status" role="status"></p>
+        <div class="appearance-controls">
+            <button type="button" class="menu-btn" id="invite_decline" data-i18n="Decline">Decline</button>
+            <button type="button" class="menu-btn primary" id="invite_accept" data-i18n="Accept">Accept</button>
+        </div>
+    </dialog>
+
+    <button type="button" class="menu-btn bug-report-trigger" data-open-bug-report aria-haspopup="dialog" aria-controls="bug_report" aria-label="Report a bug" data-i18n-label="Report a bug"><span data-i18n="Report a bug">Report a bug</span></button>
+    <dialog id="bug_report" class="modal-content theme-picker" aria-labelledby="bug_report_title">
+        <h2 id="bug_report_title" data-i18n="Report a bug">Report a bug</h2>
+        <form id="bug_report_form">
+            <label for="bug_description" data-i18n="Describe what happened">Describe what happened</label>
+            <textarea id="bug_description" rows="4" maxlength="800" required aria-describedby="bug_report_hint"></textarea>
+            <p id="bug_report_hint" data-i18n="Recent console messages are included. Keep passwords and private keys out of the description.">Recent console messages are included. Keep passwords and private keys out of the description.</p>
+            <label><input type="checkbox" id="auto_reports"> <span data-i18n="Automatically send crash reports">Automatically send crash reports</span></label>
+            <p id="bug_report_status" role="status"></p>
+            <div class="appearance-controls">
+                <button type="submit" class="menu-btn primary" data-i18n="Send report">Send report</button>
+                <button type="button" class="menu-btn" id="close_bug_report" data-i18n="Close">Close</button>
+            </div>
+        </form>
+    </dialog>
+
+    <div id="room_space" class="room-space">
+        <div id="room_header" class="room-header" hidden></div>
+        <div class="rooms-panels">
+
+            <div class="left-panel" id = "left_panel" tabindex="-1"></div>
+
+
+            <div class="center-panel" id="center_panel" tabindex="-1"></div>
+
+
+            <div class="right-panel" id = "right_panel" tabindex="-1"></div>
+
+        </div>
+
+        <div class="btns-panel" id="btns_panel"></div>
+
+    </div>
+</body>
+</html>
